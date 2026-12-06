@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniSceneFlow 单目 4D 拼接</title>
+<style>
+:root {
+  --bg: #12141a; --panel: rgba(24, 27, 35, 0.88); --line: rgba(255, 255, 255, 0.10);
+  --text: #e6e8ee; --dim: #9aa1b2; --accent: #7fb4ff; --orange: #ff8c00; --cyan: #00e6ff;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#gl.drag { cursor: grabbing; }
+#head {
+  position: fixed; left: 12px; top: 12px; max-width: min(580px, calc(100vw - 320px)); pointer-events: none;
+  background: rgba(18, 20, 26, 0.62); border-radius: 10px; padding: 8px 12px;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+#head h1 { font-size: 16px; margin: 0; font-weight: 600; }
+#head p { margin: 2px 0 0; color: var(--dim); font-size: 12px; }
+#head p.note { color: var(--text); opacity: 0.82; margin-top: 6px; }
+#head a { pointer-events: auto; color: var(--accent); }
+#panel {
+  position: fixed; right: 12px; top: 12px; width: 272px; max-height: calc(100vh - 92px); overflow: auto; z-index: 3;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.grp { padding: 9px 0; border-top: 1px solid var(--line); }
+.grp:first-child { border-top: 0; padding-top: 0; }
+.grp:last-child { padding-bottom: 0; }
+.grp h2 { font-size: 11px; font-weight: 600; color: var(--dim); margin: 0 0 6px; letter-spacing: 1px; }
+.chk { display: flex; gap: 8px; align-items: center; padding: 2px 0; cursor: pointer; }
+.chk input { accent-color: var(--accent); margin: 0; }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 1px 0 3px; vertical-align: baseline; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { flex: 1; background: transparent; color: var(--text); border: 0; padding: 5px 0; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #0b1220; font-weight: 600; }
+.btns { display: flex; gap: 6px; margin-top: 6px; }
+.btns button, #menu {
+  flex: 1; background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--line);
+  border-radius: 7px; padding: 4px 0; font: inherit; cursor: pointer;
+}
+.btns button:hover, .seg button:hover { background-color: rgba(255, 255, 255, 0.12); }
+.seg button[aria-pressed="true"]:hover { background: var(--accent); }
+.row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.row span { flex: none; }
+.row input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.row output { flex: none; width: 46px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.hint { color: var(--dim); font-size: 12px; margin: 4px 0 0; }
+#bar {
+  position: fixed; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+#play {
+  flex: none; width: 38px; height: 30px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--accent); color: #0b1220; font-size: 14px; cursor: pointer;
+}
+#seek { flex: 1; min-width: 0; accent-color: var(--accent); }
+#frameLabel { flex: none; min-width: 190px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+#speed { flex: none; background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; font: inherit; }
+#speed option { background: #1b1e27; }
+/* 小窗宽度：窗口窄的时候缩小，别盖住画面正中的车 */
+#pip { position: fixed; left: 12px; bottom: 70px; width: clamp(200px, calc(50vw - 240px), 414px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
+#pip canvas { display: block; width: 100%; height: auto; }
+#pip .cap { position: absolute; left: 7px; top: 4px; font-size: 11px; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+#toast {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 80vw; z-index: 5;
+  background: var(--panel); padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line);
+}
+#toast.err { border-color: #c0392b; }
+#menu { display: none; position: fixed; right: 12px; top: 12px; flex: none; padding: 5px 12px; background: var(--panel); z-index: 3; }
+[hidden] { display: none !important; }
+@media (max-width: 760px) {
+  #menu { display: block; }
+  #panel { display: none; top: 50px; left: 12px; width: auto; max-height: calc(100vh - 130px); }
+  #panel.open { display: block; }
+  #head { max-width: calc(100vw - 96px); }
+  #head p.note { display: none; }
+  #pip { width: 58vw; }
+  #frameLabel { min-width: 0; }
+  .extra { display: none; }
+}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="head">
+  <h1>UniSceneFlow 单目 4D 拼接</h1>
+  <p id="sub"></p>
+  <p class="note">深度 = 当帧 MoGe-3 × 一张低分辨率修正场；修正场沿网络光流用 τ（= Z₂/Z₁）逐帧往下传，每帧往 MoGe-3 拉回 5%（远处）到 30%（近处）。</p>
+  <p id="traj"></p>
+  <p>另一段：<a href="0106/">0106（227 帧）</a> · 数据：<a href="https://www.cvlibs.net/datasets/kitti/raw_data.php">KITTI raw</a>（CC BY-NC-SA 3.0）</p>
+</div>
+
+<button id="menu" type="button">设置</button>
+<div id="panel">
+  <div class="grp">
+    <h2>视角</h2>
+    <div class="seg" id="mode">
+      <button type="button" data-v="follow">跟车</button>
+      <button type="button" data-v="free">自由</button>
+      <button type="button" data-v="cam">相机</button>
+    </div>
+    <div class="btns">
+      <button type="button" id="reset">复位</button>
+      <button type="button" id="over">俯瞰整段</button>
+    </div>
+    <p class="hint">左键拖动旋转，右键或 Shift 拖动平移，滚轮缩放，双击复位；空格播放 / 暂停，← → 逐帧。触屏：单指旋转，双指缩放和平移。</p>
+  </div>
+  <div class="grp">
+    <h2>图层</h2>
+    <label class="chk"><input type="checkbox" id="lMap" checked>静态地图（开过之后留下的表面）</label>
+    <label class="chk"><input type="checkbox" id="lLive" checked>当前帧点云</label>
+    <label class="chk"><input type="checkbox" id="lDyn" checked>运动物体<span class="sw" style="background:var(--orange)"></span>带拖影</label>
+    <label class="chk"><input type="checkbox" id="lTraj" checked>轨迹<span class="sw" style="background:#ff3232"></span>网络<span class="sw" style="background:#3cdc5a"></span>oxts</label>
+    <label class="chk"><input type="checkbox" id="lFull">整段地图（含还没开到的）</label>
+  </div>
+  <div class="grp">
+    <h2>当前帧点云</h2>
+    <div class="row"><span>累积最近</span><input type="range" id="k" min="1" max="10" step="1" value="5"><output id="kOut"></output></div>
+    <div class="row"><span>最远画到</span><input type="range" id="zmax" min="10" max="80" step="5" value="40"><output id="zmaxOut"></output></div>
+    <label class="chk"><input type="checkbox" id="edge">也画深度边缘上的点</label>
+    <p class="hint">累积 1 帧 = 只画当前帧（和视频一样）；调大后远处更密、更稳。</p>
+  </div>
+  <div class="grp">
+    <h2>上色</h2>
+    <div class="seg" id="color">
+      <button type="button" data-v="rgb">原色</button>
+      <button type="button" data-v="tau">τ</button>
+      <button type="button" data-v="new">新出现</button>
+    </div>
+    <p class="hint" id="colorHint"></p>
+  </div>
+  <div class="grp">
+    <h2>显示</h2>
+    <div class="row"><span>点大小</span><input type="range" id="psize" min="0.4" max="3" step="0.1" value="1"><output id="psizeOut"></output></div>
+    <label class="chk"><input type="checkbox" id="cut" checked>挖掉镜头上方的树冠、高墙</label>
+    <label class="chk"><input type="checkbox" id="pipOn" checked>输入帧小窗</label>
+  </div>
+</div>
+
+<div id="pip"><canvas id="pipc"></canvas><div class="cap" id="pipCap"></div></div>
+
+<div id="bar">
+  <button id="play" type="button" aria-label="播放 / 暂停">▶</button>
+  <input type="range" id="seek" min="0" max="1" step="1" value="0" aria-label="帧">
+  <div id="frameLabel"></div>
+  <select id="speed" aria-label="播放速度">
+    <option value="0.5">0.5×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+  </select>
+</div>
+
+<div id="toast">正在读数据…</div>
+
+<script src="data/meta.js"></script>
+<script>
+(function () {
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const toast = $('toast');
+function fail(text) {
+  toast.textContent = text;
+  toast.hidden = false;
+  toast.classList.add('err');
+}
+
+const M = window.R4D_META;
+if (!M) { fail('没读到数据：index.html 旁边应该有 data 文件夹（meta.js、map.js、f000.js …）'); return; }
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl) { fail('这个浏览器不支持 WebGL2，换新版 Chrome / Edge / Firefox / Safari 再开'); return; }
+if (typeof DecompressionStream === 'undefined') { fail('这个浏览器太旧，缺解压接口（DecompressionStream）'); return; }
+
+const N = M.n, W = M.W, H = M.H, NPIX = W * H;
+const UP = M.up;
+const FOVY = 35 * Math.PI / 180;
+const CACHE_LIMIT = 40;
+const DEFAULT_PITCH = Math.atan2(M.chase[1], M.chase[0] + M.chase[2]);
+const DEFAULT_DIST = Math.hypot(M.chase[0] + M.chase[2], M.chase[1]);
+
+// ---------- 向量、矩阵（矩阵按列存） ----------
+const v3 = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  scale: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+  lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+};
+const at = (arr, t) => [arr[3 * t], arr[3 * t + 1], arr[3 * t + 2]];
+
+function perspective(tanHalfY, aspect, near, far) {
+  const m = new Float32Array(16);
+  m[0] = 1 / (tanHalfY * aspect);
+  m[5] = 1 / tanHalfY;
+  m[10] = (far + near) / (near - far);
+  m[11] = -1;
+  m[14] = 2 * far * near / (near - far);
+  return m;
+}
+function lookAt(eye, target, up) {
+  const z = v3.norm(v3.sub(eye, target));
+  const x = v3.norm(v3.cross(up, z));
+  const y = v3.cross(z, x);
+  const m = new Float32Array(16);
+  m[0] = x[0]; m[4] = x[1]; m[8] = x[2]; m[12] = -v3.dot(x, eye);
+  m[1] = y[0]; m[5] = y[1]; m[9] = y[2]; m[13] = -v3.dot(y, eye);
+  m[2] = z[0]; m[6] = z[1]; m[10] = z[2]; m[14] = -v3.dot(z, eye);
+  m[15] = 1;
+  return { m, x, y };
+}
+// 相机位姿（相机系 x 右、y 下、z 前）→ 观察矩阵（观察系 x 右、y 上、z 朝后）
+function viewFromPose(P) {
+  const ax = [P[0], P[1], P[2]], ay = [P[4], P[5], P[6]], az = [P[8], P[9], P[10]], t = [P[12], P[13], P[14]];
+  const m = new Float32Array(16);
+  m[0] = ax[0]; m[4] = ax[1]; m[8] = ax[2]; m[12] = -v3.dot(ax, t);
+  m[1] = -ay[0]; m[5] = -ay[1]; m[9] = -ay[2]; m[13] = v3.dot(ay, t);
+  m[2] = -az[0]; m[6] = -az[1]; m[10] = -az[2]; m[14] = v3.dot(az, t);
+  m[15] = 1;
+  return m;
+}
+function applyPose(P, p) {
+  return [P[0] * p[0] + P[4] * p[1] + P[8] * p[2] + P[12], P[1] * p[0] + P[5] * p[1] + P[9] * p[2] + P[13], P[2] * p[0] + P[6] * p[1] + P[10] * p[2] + P[14]];
+}
+
+const poses = [];
+for (let t = 0; t < N; t++) {
+  const m = new Float32Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) m[c * 4 + r] = M.poses[t * 16 + r * 4 + c];
+  poses.push(m);
+}
+
+// ---------- 状态 ----------
+const S = {
+  tf: 0, playing: true, speed: 1, shown: -1,   // 打开就自动播放
+  mode: 'follow', yaw: 0, pitch: DEFAULT_PITCH, dist: DEFAULT_DIST, pan: [0, 0, 0], target: [0, 0, 0], refF: [0, 0, 1],
+  curF: [0, 0, 1], curTarget: [0, 0, 0], camX: [1, 0, 0], camY: [0, 1, 0],
+  layers: { map: true, live: true, dyn: true, traj: true, full: false },
+  K: 5, maxDepth: 40, edge: false, color: 'rgb', pointScale: 1, cut: true, pip: true,
+};
+let dirty = true;
+
+// ---------- 着色器 ----------
+const COMMON = `
+uniform mat4 uView, uProj;
+uniform vec3 uEye, uUp, uCar;
+uniform vec2 uCut;      // 挖空：离镜头水平多少米以内、比车高多少米以上；半径 0 = 不挖
+uniform vec3 uPoint;    // 画布焦距（像素）、点大小倍数、点大小上限
+bool cutAway(vec3 world) {
+  if (uCut.x <= 0.0) return false;
+  vec3 rel = world - uEye;
+  float along = dot(rel, uUp);
+  return dot(rel, rel) - along * along < uCut.x * uCut.x && dot(world - uCar, uUp) > uCut.y;
+}
+uniform float uFog;     // 镜头比默认跟车距离多拉远了几米：远处变暗从这之后才开始算，拉远看全景时不会整片发暗
+float fogOf(float dist) { return 0.35 + 0.65 * exp(-max(dist - uFog, 0.0) / 70.0); }
+`;
+const FRAME_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D uColor;
+uniform highp usampler2D uDepth;
+uniform highp usampler2D uAux;
+uniform ivec2 uSize;
+uniform float uStride;
+uniform vec4 uIntr;
+uniform mat4 uPose;
+uniform vec4 uDec;      // 最近深度、对数步长、最远画到、朝镜头方向的深度偏置
+uniform int uMode;      // 0 原色，1 τ，2 新出现
+uniform int uBack;      // 0 = 当前帧，> 0 = 往前第几帧
+uniform vec3 uShow;     // 画静态点、画动的点、画深度边缘点
+uniform float uFade;
+${COMMON}
+out vec3 vColor;
+const vec3 ORANGE = vec3(1.0, 0.549, 0.0);
+void main() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  gl_PointSize = 1.0;
+  vColor = vec3(0.0);
+  ivec2 p = ivec2(gl_VertexID % uSize.x, gl_VertexID / uSize.x);
+  uint code = texelFetch(uDepth, p, 0).r;
+  if (code == 0u) return;
+  uvec2 aux = texelFetch(uAux, p, 0).rg;
+  bool dyn = (aux.g & 1u) != 0u;
+  bool fresh = (aux.g & 2u) != 0u;
+  bool edge = (aux.g & 8u) != 0u;
+  if (edge && uShow.z < 0.5) return;
+  if (dyn ? uShow.y < 0.5 : uShow.x < 0.5) return;
+  float z = uDec.x * exp(float(code - 1u) * uDec.y);
+  if (z > uDec.z) return;
+  vec3 pc = vec3((float(p.x) * uStride - uIntr.z) / uIntr.x, (float(p.y) * uStride - uIntr.w) / uIntr.y, 1.0) * z;
+  vec4 world = uPose * vec4(pc, 1.0);
+  if (cutAway(world.xyz)) return;
+  vec4 view = uView * world;
+  float dist = max(-view.z, 1e-3);
+  vec4 clip = uProj * view;
+  vec4 biased = uProj * (view + vec4(0.0, 0.0, uDec.w, 0.0));
+  clip.z = biased.z / biased.w * clip.w;
+  gl_Position = clip;
+  gl_PointSize = clamp(1.3 * uPoint.x * (uStride * z / uIntr.x) / dist * uPoint.y, 1.0, uPoint.z);
+  vec3 col = texelFetch(uColor, p, 0).rgb;
+  if (uMode == 1) {
+    float t = (float(aux.r) - 128.0) / 127.0;
+    vec3 c = t < 0.0 ? mix(vec3(0.96), vec3(0.13, 0.40, 0.67), -t) : mix(vec3(0.96), vec3(0.70, 0.09, 0.17), t);
+    col = c * (0.5 + 0.5 * dot(col, vec3(0.299, 0.587, 0.114)));
+  } else if (dyn) {
+    col = uBack > 0 ? uFade * (0.4 * col + 0.6 * ORANGE) : 0.5 * col + 0.5 * ORANGE;
+  } else if (uMode == 2) {
+    col = (fresh && uBack == 0) ? mix(col, vec3(0.0, 0.9, 1.0), 0.65) : col * 0.7;
+  }
+  vColor = col * fogOf(dist);
+}`;
+const MAP_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aCol;
+uniform vec3 uMin, uSpan;
+uniform float uFoot;
+${COMMON}
+out vec3 vColor;
+void main() {
+  gl_PointSize = 1.0;
+  vColor = vec3(0.0);
+  vec3 world = uMin + aPos * uSpan;
+  if (cutAway(world)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 view = uView * vec4(world, 1.0);
+  float dist = max(-view.z, 1e-3);
+  gl_Position = uProj * view;
+  gl_PointSize = clamp(1.3 * uPoint.x * uFoot / dist * uPoint.y, 1.0, uPoint.z);
+  vColor = aCol * 0.85 * fogOf(dist);
+}`;
+const POINT_FS = `#version 300 es
+precision mediump float;
+in vec3 vColor;
+out vec4 o;
+void main() { o = vec4(vColor, 1.0); }`;
+const LINE_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+uniform mat4 uView, uProj;
+uniform vec2 uOff;
+void main() {
+  vec4 c = uProj * uView * vec4(aPos, 1.0);
+  c.xy += uOff * c.w;
+  gl_Position = c;
+}`;
+const LINE_FS = `#version 300 es
+precision mediump float;
+uniform vec3 uColor;
+out vec4 o;
+void main() { o = vec4(uColor, 1.0); }`;
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i++) {
+    const name = gl.getActiveUniform(p, i).name;
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+let frameProg, mapProg, lineProg;
+try {
+  frameProg = program(FRAME_VS, POINT_FS);
+  mapProg = program(MAP_VS, POINT_FS);
+  lineProg = program(LINE_VS, LINE_FS);
+} catch (e) { fail('着色器编译失败：' + e.message); return; }
+
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+const MAX_POINT = Math.min(gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1], 96);
+const emptyVao = gl.createVertexArray();
+
+function lineVao(data, usage) {
+  const vao = gl.createVertexArray(), buf = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+  return { vao, buf };
+}
+const oursLine = lineVao(new Float32Array(M.ours), gl.STATIC_DRAW);
+const oxtsLine = lineVao(new Float32Array(M.oxts), gl.STATIC_DRAW);
+const frustumLine = lineVao(new Float32Array(48), gl.DYNAMIC_DRAW);
+
+// ---------- 读数据 ----------
+function b64ToBytes(s) {
+  const bin = atob(s), n = bin.length, out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function gunzip(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+const chunks = new Array(M.chunks);
+let chunksLoaded = 0;
+const map = { ready: false, vao: null };
+
+async function initMap(bytes) {
+  const raw = await gunzip(bytes), n = M.mapN;
+  const q = new Uint16Array(raw.buffer, 0, 3 * n), c = raw.subarray(6 * n, 9 * n);
+  const pos = new Uint16Array(3 * n), col = new Uint8Array(3 * n);
+  for (let i = 0; i < n; i++) {
+    pos[3 * i] = q[i]; pos[3 * i + 1] = q[n + i]; pos[3 * i + 2] = q[2 * n + i];
+    col[3 * i] = c[i]; col[3 * i + 1] = c[n + i]; col[3 * i + 2] = c[2 * n + i];
+  }
+  map.vao = gl.createVertexArray();
+  gl.bindVertexArray(map.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, col, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+  gl.bindVertexArray(null);
+  map.ready = true;
+  dirty = true;
+}
+
+window.R4D = {
+  add(key, b64) {
+    const bytes = b64ToBytes(b64);
+    if (key === 'map') {
+      initMap(bytes).catch((e) => fail('地图数据解不开：' + e.message));
+    } else {
+      chunks[key] = bytes;
+      chunksLoaded++;
+    }
+    dirty = true;
+  },
+};
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => { s.remove(); resolve(); };
+    s.onerror = () => reject(new Error(src));
+    document.head.appendChild(s);
+  });
+}
+(async () => {
+  try {
+    await loadScript('data/f000.js');
+    await loadScript('data/map.js');
+    for (let i = 1; i < M.chunks; i++) await loadScript('data/f' + String(i).padStart(3, '0') + '.js');
+  } catch (e) { fail('数据文件没读到：' + e.message); }
+})();
+
+// 已经读到第几帧（分片按顺序读）
+function loadedFrames() {
+  let t = 0;
+  while (t < N && chunks[M.frames[t][0]]) t++;
+  return t;
+}
+
+// ---------- 每帧的纹理：彩色、深度码、τ 与标记 ----------
+const cache = new Map();
+let tick = 0;
+
+function makeTexture() {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+async function decodeFrame(t, e) {
+  const f = M.frames[t], chunk = chunks[f[0]];
+  const jpeg = new Blob([chunk.subarray(f[1], f[1] + f[2])], { type: 'image/jpeg' });
+  const [bitmap, planes] = await Promise.all([createImageBitmap(jpeg), gunzip(chunk.subarray(f[3], f[3] + f[4]))]);
+  if (planes.length !== 4 * NPIX || bitmap.width !== W || bitmap.height !== H) throw new Error('第 ' + t + ' 帧数据大小不对');
+  const depth = new Uint16Array(NPIX), aux = new Uint8Array(2 * NPIX);
+  for (let i = 0, k = 0; i < H; i++) {
+    for (let j = 0; j < W; j++, k++) {
+      // 深度码：MED 预测（看左、上、左上）+ 之字形残差
+      let pred;
+      if (i === 0) pred = j === 0 ? 0 : depth[k - 1];
+      else if (j === 0) pred = depth[k - W];
+      else {
+        const a = depth[k - 1], b = depth[k - W], c = depth[k - W - 1];
+        const hi = a > b ? a : b, lo = a < b ? a : b;
+        pred = c >= hi ? lo : (c <= lo ? hi : a + b - c);
+      }
+      const zz = planes[k] | (planes[NPIX + k] << 8);
+      depth[k] = (pred + ((zz & 1) ? -((zz + 1) >> 1) : (zz >> 1))) & 0xFFFF;
+      // τ：左邻差分（每行第一个对上一行第一个）
+      const prev = j === 0 ? (i === 0 ? 0 : aux[2 * (k - W)]) : aux[2 * (k - 1)];
+      aux[2 * k] = (planes[2 * NPIX + k] + prev) & 255;
+      aux[2 * k + 1] = planes[3 * NPIX + k];
+    }
+  }
+  e.color = makeTexture();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+  e.depth = makeTexture();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, W, H, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, depth);
+  e.aux = makeTexture();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, W, H, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, aux);
+  e.bitmap = bitmap;
+  e.auxData = aux;
+}
+
+// 要第 t 帧：有就返回，没有就开始解，解好后重画
+function want(t) {
+  if (t < 0 || t >= N) return null;
+  let e = cache.get(t);
+  if (e) {
+    e.used = ++tick;
+    return e.ready ? e : null;
+  }
+  if (!chunks[M.frames[t][0]]) return null;
+  e = { ready: false, used: ++tick };
+  cache.set(t, e);
+  decodeFrame(t, e).then(() => {
+    e.ready = true;
+    dirty = true;
+    evict();
+  }).catch((err) => {
+    cache.delete(t);
+    console.error(err);
+  });
+  return null;
+}
+function evict() {
+  if (cache.size <= CACHE_LIMIT) return;
+  const old = [...cache.entries()].filter(([, e]) => e.ready).sort((a, b) => a[1].used - b[1].used);
+  for (const [t, e] of old.slice(0, cache.size - CACHE_LIMIT)) {
+    gl.deleteTexture(e.color);
+    gl.deleteTexture(e.depth);
+    gl.deleteTexture(e.aux);
+    e.bitmap.close();
+    cache.delete(t);
+  }
+}
+
+// ---------- 镜头 ----------
+// 透视矩阵；画面中心往左挪到"没被右侧面板盖住的那块"的正中
+function projection(tanY, near) {
+  const m = perspective(tanY, canvas.width / canvas.height, near, 2000);
+  m[8] = cover;
+  return m;
+}
+function camera(t, frac) {
+  const freeAspect = canvas.width / canvas.height * (1 - cover);
+  if (S.mode === 'cam') {
+    // 采集相机自己的视角；视场取能在空着的那块里放下整幅输入图的那个
+    const tanY = Math.max(0.5 * H * M.stride / M.intr[1], 0.5 * W * M.stride / M.intr[0] / freeAspect);
+    const P = poses[t];
+    return { view: viewFromPose(P), proj: projection(tanY, 0.5), eye: [P[12], P[13], P[14]], focalPx: canvas.height / (2 * tanY), fog: 0 };
+  }
+  let f = S.refF, target = S.target;
+  if (S.mode === 'follow') {
+    const t1 = Math.min(N - 1, t + 1);
+    f = v3.norm(v3.lerp(at(M.fwdS, t), at(M.fwdS, t1), frac));
+    target = v3.add(v3.add(v3.lerp(at(M.posS, t), at(M.posS, t1), frac), v3.scale(f, M.chase[2])), S.pan);
+  }
+  S.curF = f;
+  S.curTarget = target;
+  const r = v3.cross(f, UP);
+  const dir = v3.add(v3.scale(f, Math.cos(S.yaw)), v3.scale(r, Math.sin(S.yaw)));
+  const eye = v3.add(v3.sub(target, v3.scale(dir, S.dist * Math.cos(S.pitch))), v3.scale(UP, S.dist * Math.sin(S.pitch)));
+  const la = lookAt(eye, target, UP);
+  S.camX = la.x;
+  S.camY = la.y;
+  const tanY = Math.tan(FOVY / 2);
+  const near = Math.min(7, Math.max(0.2, S.dist * 0.26));
+  return { view: la.m, proj: projection(tanY, near), eye, focalPx: canvas.height / (2 * tanY), fog: Math.max(0, S.dist - DEFAULT_DIST) };
+}
+
+function setMode(mode) {
+  const t = Math.max(0, Math.min(N - 1, Math.floor(S.tf)));
+  if (mode === 'free' && S.mode === 'follow') {
+    S.target = S.curTarget;
+    S.refF = S.curF;
+  }
+  if (mode === 'free' && S.mode === 'cam') {
+    // 从相机视角"走出来"：以相机前方 10 m 为中心，镜头就在相机原位
+    const P = poses[t], fwd = [P[8], P[9], P[10]], lift = v3.dot(fwd, UP);
+    S.refF = v3.norm(v3.sub(fwd, v3.scale(UP, lift)));
+    S.target = v3.add([P[12], P[13], P[14]], v3.scale(fwd, 10));
+    S.dist = 10;
+    S.yaw = 0;
+    S.pitch = -Math.asin(Math.max(-1, Math.min(1, lift)));
+  }
+  if (mode === 'follow') {
+    S.pan = [0, 0, 0];
+    if (S.mode === 'cam') { S.yaw = 0; S.pitch = DEFAULT_PITCH; S.dist = DEFAULT_DIST; }
+  }
+  S.mode = mode;
+  syncUI();
+  dirty = true;
+}
+function resetView() {
+  S.mode = 'follow';
+  S.yaw = 0; S.pitch = DEFAULT_PITCH; S.dist = DEFAULT_DIST; S.pan = [0, 0, 0];
+  syncUI();
+  dirty = true;
+}
+function overview() {
+  // 从右侧上方 55° 看整条路，行车方向在画面里从左到右
+  let center = [0, 0, 0], meanF = [0, 0, 0];
+  for (let t = 0; t < N; t++) { center = v3.add(center, at(M.ours, t)); meanF = v3.add(meanF, at(M.fwdS, t)); }
+  center = v3.scale(center, 1 / N);
+  let extent = 0;
+  for (let t = 0; t < N; t++) extent = Math.max(extent, Math.hypot(...v3.sub(at(M.ours, t), center)));
+  S.mode = 'free';
+  S.refF = v3.norm(meanF);
+  S.target = center;
+  S.yaw = -Math.PI / 2;
+  S.pitch = 55 * Math.PI / 180;
+  S.dist = 1.15 * extent / (Math.tan(FOVY / 2) * canvas.width / canvas.height * (1 - cover));
+  syncUI();
+  dirty = true;
+}
+
+// ---------- 画 ----------
+const narrow = window.matchMedia('(max-width: 760px)');
+let cover = 0;   // 右侧设置面板盖住画面宽度的几分之几（窄屏时面板是浮层，不算）
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  cover = narrow.matches ? 0 : ($('panel').offsetWidth + 12) / canvas.clientWidth;
+}
+
+function setCommon(prog, cam, car, cut) {
+  gl.uniformMatrix4fv(prog.u.uView, false, cam.view);
+  gl.uniformMatrix4fv(prog.u.uProj, false, cam.proj);
+  gl.uniform3fv(prog.u.uEye, cam.eye);
+  gl.uniform3fv(prog.u.uUp, UP);
+  gl.uniform3fv(prog.u.uCar, car);
+  gl.uniform2fv(prog.u.uCut, cut);
+  gl.uniform3f(prog.u.uPoint, cam.focalPx, S.pointScale, MAX_POINT);
+  gl.uniform1f(prog.u.uFog, cam.fog);
+}
+
+function drawLine(line, count, color, cam, mode) {
+  gl.bindVertexArray(line.vao);
+  gl.uniform3fv(lineProg.u.uColor, color);
+  const px = 2 / canvas.width, py = 2 / canvas.height;
+  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    gl.uniform2f(lineProg.u.uOff, dx * px, dy * py);
+    gl.drawArrays(mode, 0, count);
+  }
+}
+
+function draw() {
+  resize();
+  const t = Math.max(0, Math.min(N - 1, Math.floor(S.tf))), frac = Math.max(0, Math.min(1, S.tf - t));
+  const cam = camera(t, frac);
+  const car = at(M.posS, t);
+  const cut = (S.cut && S.mode !== 'cam') ? M.cut : [0, 0];
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(18 / 255, 20 / 255, 26 / 255, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+
+  // 静态地图：只画到这一帧为止已经"结束"的表面
+  if (S.layers.map && map.ready) {
+    const count = (S.layers.full || t >= N - 1) ? M.mapN : M.mapCounts[t];
+    gl.useProgram(mapProg.p);
+    setCommon(mapProg, cam, car, cut);
+    gl.uniform3fv(mapProg.u.uMin, M.mapMin);
+    gl.uniform3fv(mapProg.u.uSpan, M.mapSize);
+    gl.uniform1f(mapProg.u.uFoot, M.voxel);
+    gl.bindVertexArray(map.vao);
+    if (count > 0) gl.drawArrays(gl.POINTS, 0, count);
+  }
+
+  // 当前帧点云：没解好就先用上一次画的那帧，免得闪
+  if (want(t)) S.shown = t;
+  const tl = S.shown;
+  if (tl >= 0 && (S.layers.live || S.layers.dyn)) {
+    gl.useProgram(frameProg.p);
+    setCommon(frameProg, cam, car, cut);
+    gl.uniform1i(frameProg.u.uColor, 0);
+    gl.uniform1i(frameProg.u.uDepth, 1);
+    gl.uniform1i(frameProg.u.uAux, 2);
+    gl.uniform2i(frameProg.u.uSize, W, H);
+    gl.uniform1f(frameProg.u.uStride, M.stride);
+    gl.uniform4fv(frameProg.u.uIntr, M.intr);
+    gl.uniform1i(frameProg.u.uMode, { rgb: 0, tau: 1, new: 2 }[S.color]);
+    gl.bindVertexArray(emptyVao);
+    const logStep = Math.log(M.zmax / M.zmin) / (M.levels - 2);
+    for (let back = Math.max(S.K - 1, M.trail); back >= 0; back--) {
+      const showStatic = S.layers.live && back < S.K;
+      const showDyn = S.layers.dyn && back <= M.trail;
+      const e = (showStatic || showDyn) ? want(tl - back) : null;
+      if (!e) continue;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.color);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.depth);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, e.aux);
+      gl.uniformMatrix4fv(frameProg.u.uPose, false, poses[tl - back]);
+      gl.uniform4f(frameProg.u.uDec, M.zmin, logStep, S.maxDepth, back === 0 ? 0.3 : 0.2);
+      gl.uniform1i(frameProg.u.uBack, back);
+      gl.uniform3f(frameProg.u.uShow, showStatic ? 1 : 0, showDyn ? 1 : 0, S.edge ? 1 : 0);
+      gl.uniform1f(frameProg.u.uFade, 0.75 - 0.15 * back);
+      gl.drawArrays(gl.POINTS, 0, NPIX);
+    }
+  }
+
+  // 轨迹和当前相机框
+  if (S.layers.traj) {
+    gl.useProgram(lineProg.p);
+    gl.uniformMatrix4fv(lineProg.u.uView, false, cam.view);
+    gl.uniformMatrix4fv(lineProg.u.uProj, false, cam.proj);
+    drawLine(oxtsLine, t + 1, [0.24, 0.86, 0.35], cam, gl.LINE_STRIP);
+    drawLine(oursLine, t + 1, [1.0, 0.2, 0.2], cam, gl.LINE_STRIP);
+    if (S.mode !== 'cam') {
+      const P = poses[t], d = 1.8, fw = W * M.stride, fh = H * M.stride;
+      const corner = (u, v) => applyPose(P, [(u - M.intr[2]) / M.intr[0] * d, (v - M.intr[3]) / M.intr[1] * d, d]);
+      const o = [P[12], P[13], P[14]], c = [corner(0, 0), corner(fw, 0), corner(fw, fh), corner(0, fh)];
+      const seg = [];
+      for (let i = 0; i < 4; i++) seg.push(...o, ...c[i], ...c[i], ...c[(i + 1) % 4]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, frustumLine.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(seg));
+      drawLine(frustumLine, 16, [1, 1, 1], cam, gl.LINES);
+    }
+  }
+  gl.bindVertexArray(null);
+  drawPip(tl);
+}
+
+// ---------- 输入帧小窗 ----------
+const pipCanvas = $('pipc');
+pipCanvas.width = W;
+pipCanvas.height = H;
+const pctx = pipCanvas.getContext('2d', { willReadFrequently: true });
+let pipKey = '';
+function drawPip(t) {
+  if (!S.pip || t < 0) return;
+  const e = cache.get(t);
+  if (!e || !e.ready) return;
+  const key = t + S.color;
+  if (key === pipKey) return;
+  pipKey = key;
+  pctx.drawImage(e.bitmap, 0, 0);
+  const img = pctx.getImageData(0, 0, W, H), d = img.data, aux = e.auxData;
+  for (let k = 0; k < NPIX; k++) {
+    const o = 4 * k, flags = aux[2 * k + 1];
+    if (S.color === 'tau') {
+      const x = (aux[2 * k] - 128) / 127, a = Math.abs(x);
+      const c = x < 0 ? [33, 102, 171] : [178, 24, 43];
+      d[o] = 245 + (c[0] - 245) * a; d[o + 1] = 245 + (c[1] - 245) * a; d[o + 2] = 245 + (c[2] - 245) * a;
+    } else if (flags & 1) {
+      d[o] = 0.45 * d[o] + 0.55 * 255; d[o + 1] = 0.45 * d[o + 1] + 0.55 * 40; d[o + 2] = 0.45 * d[o + 2];
+    } else if (flags & 2) {
+      d[o] = 0.35 * d[o]; d[o + 1] = 0.35 * d[o + 1] + 0.65 * 230; d[o + 2] = 0.35 * d[o + 2] + 0.65 * 255;
+    }
+  }
+  pctx.putImageData(img, 0, 0);
+  $('pipCap').innerHTML = S.color === 'tau'
+    ? '网络输出的 τ<span class="extra">（蓝：靠近，红：远离）</span>'
+    : '输入帧 ' + t + '<span class="extra">（红：运动，青：新出现）</span>';
+}
+
+// ---------- 界面 ----------
+const seek = $('seek');
+seek.max = N - 1;
+document.title = 'UniSceneFlow 单目 4D 拼接 · KITTI raw ' + M.drive.replace('_sync', '');
+$('sub').textContent = 'KITTI raw ' + M.drive.replace('_sync', '') + ' · 消融定版权重（小协议）· 单目输入，未用任何真值';
+$('traj').textContent = '轨迹：路程 ' + M.pathOurs.toFixed(1) + ' m（MoGe 米制，oxts ' + M.pathGt.toFixed(1) + ' m），Sim3 对齐后 ATE ' + M.ate.toFixed(2) + ' m';
+const COLOR_HINT = {
+  rgb: '运动物体染成橙色。',
+  tau: '按网络输出的 τ 上色：蓝 = 靠近，红 = 远离（|ln τ| ≤ ' + M.tauRange + '）。',
+  new: '青色 = 这一帧新出现的像素（没有上一帧传来的深度，用当帧 MoGe × 周围的修正场）。',
+};
+
+function syncUI() {
+  for (const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.v === S.mode);
+  for (const b of $('color').children) b.setAttribute('aria-pressed', b.dataset.v === S.color);
+  $('kOut').textContent = S.K + ' 帧';
+  $('zmaxOut').textContent = S.maxDepth + ' m';
+  $('psizeOut').textContent = S.pointScale.toFixed(1) + '×';
+  $('colorHint').textContent = COLOR_HINT[S.color];
+  $('pip').hidden = !S.pip;
+  $('play').textContent = S.playing ? '❚❚' : '▶';
+}
+function syncFrame() {
+  const t = Math.max(0, Math.min(N - 1, Math.floor(S.tf))), loaded = loadedFrames();
+  seek.value = t;
+  let text = '帧 ' + t + ' / ' + (N - 1) + '<span class="extra"> · 新出现 ' + M.frames[t][5].toFixed(1) + '%</span>';
+  if (loaded < N) text += ' · 已读 ' + Math.round(100 * loaded / N) + '%';
+  $('frameLabel').innerHTML = text;
+  toast.hidden = toast.classList.contains('err') ? false : (S.shown >= 0);
+}
+
+function bindCheck(id, set) {
+  $(id).addEventListener('change', (ev) => { set(ev.target.checked); syncUI(); dirty = true; });
+}
+bindCheck('lMap', (v) => { S.layers.map = v; });
+bindCheck('lLive', (v) => { S.layers.live = v; });
+bindCheck('lDyn', (v) => { S.layers.dyn = v; });
+bindCheck('lTraj', (v) => { S.layers.traj = v; });
+bindCheck('lFull', (v) => { S.layers.full = v; });
+bindCheck('edge', (v) => { S.edge = v; });
+bindCheck('cut', (v) => { S.cut = v; });
+bindCheck('pipOn', (v) => { S.pip = v; pipKey = ''; });
+function bindRange(id, set) {
+  $(id).addEventListener('input', (ev) => { set(Number(ev.target.value)); syncUI(); dirty = true; });
+}
+bindRange('k', (v) => { S.K = v; });
+bindRange('zmax', (v) => { S.maxDepth = v; });
+bindRange('psize', (v) => { S.pointScale = v; });
+$('mode').addEventListener('click', (ev) => { if (ev.target.dataset.v) setMode(ev.target.dataset.v); });
+$('color').addEventListener('click', (ev) => {
+  if (!ev.target.dataset.v) return;
+  S.color = ev.target.dataset.v;
+  syncUI();
+  dirty = true;
+});
+$('reset').addEventListener('click', resetView);
+$('over').addEventListener('click', overview);
+$('menu').addEventListener('click', () => $('panel').classList.toggle('open'));
+$('speed').addEventListener('change', (ev) => { S.speed = Number(ev.target.value); });
+
+function togglePlay() {
+  if (!S.playing && S.tf >= N - 1) S.tf = 0;
+  S.playing = !S.playing;
+  syncUI();
+  dirty = true;
+}
+function step(delta) {
+  S.playing = false;
+  S.tf = Math.max(0, Math.min(N - 1, Math.floor(S.tf) + delta));
+  syncUI();
+  dirty = true;
+}
+$('play').addEventListener('click', togglePlay);
+// 拖进度条的时候时间不往前走，松手后接着放
+let scrubbing = false;
+seek.addEventListener('pointerdown', () => { scrubbing = true; });
+window.addEventListener('pointerup', () => { scrubbing = false; });
+window.addEventListener('pointercancel', () => { scrubbing = false; });
+seek.addEventListener('input', () => { S.tf = Number(seek.value); dirty = true; });
+window.addEventListener('keydown', (ev) => {
+  if (ev.target.tagName === 'SELECT') return;
+  if (ev.code === 'Space') { ev.preventDefault(); togglePlay(); }
+  if (ev.code === 'ArrowRight') { ev.preventDefault(); step(1); }
+  if (ev.code === 'ArrowLeft') { ev.preventDefault(); step(-1); }
+  if (ev.code === 'Home') { ev.preventDefault(); step(-N); }
+  if (ev.code === 'End') { ev.preventDefault(); step(N); }
+});
+// 空格只管播放 / 暂停：焦点在按钮或勾选框上时，不再顺带"按"它一下
+window.addEventListener('keyup', (ev) => {
+  if (ev.code === 'Space' && ev.target.tagName !== 'SELECT') ev.preventDefault();
+});
+
+// 鼠标 / 触摸：一个指针旋转（Shift 或右键平移），两个指针缩放 + 平移，滚轮缩放
+const pointers = new Map();
+let pinch = 0;
+function leaveCam() { if (S.mode === 'cam') setMode('free'); }
+function panBy(dx, dy) {
+  const s = 2 * S.dist * Math.tan(FOVY / 2) / canvas.clientHeight;
+  const move = v3.add(v3.scale(S.camX, -dx * s), v3.scale(S.camY, dy * s));
+  if (S.mode === 'follow') S.pan = v3.add(S.pan, move);
+  else S.target = v3.add(S.target, move);
+}
+canvas.addEventListener('pointerdown', (ev) => {
+  canvas.setPointerCapture(ev.pointerId);
+  pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, pan: ev.button === 2 || ev.shiftKey });
+  pinch = 0;
+  canvas.classList.add('drag');
+});
+canvas.addEventListener('pointermove', (ev) => {
+  const p = pointers.get(ev.pointerId);
+  if (!p) return;
+  const dx = ev.clientX - p.x, dy = ev.clientY - p.y;
+  p.x = ev.clientX;
+  p.y = ev.clientY;
+  leaveCam();
+  if (pointers.size === 1) {
+    if (p.pan) panBy(dx, dy);
+    else {
+      S.yaw += dx * 0.005;
+      S.pitch = Math.max(-0.15, Math.min(1.55, S.pitch + dy * 0.005));
+    }
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch > 0 && d > 0) S.dist = Math.max(1.5, Math.min(600, S.dist * pinch / d));
+    pinch = d;
+    panBy(dx / 2, dy / 2);
+  }
+  dirty = true;
+});
+function pointerEnd(ev) {
+  pointers.delete(ev.pointerId);
+  pinch = 0;
+  if (pointers.size === 0) canvas.classList.remove('drag');
+}
+canvas.addEventListener('pointerup', pointerEnd);
+canvas.addEventListener('pointercancel', pointerEnd);
+canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+canvas.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  leaveCam();
+  S.dist = Math.max(1.5, Math.min(600, S.dist * Math.exp(ev.deltaY * 0.0012)));
+  dirty = true;
+}, { passive: false });
+canvas.addEventListener('dblclick', resetView);
+window.addEventListener('resize', () => { dirty = true; });
+
+// ---------- 主循环 ----------
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  // 回调给的时间可能比上一次记的还早（页面刚开、主线程忙的时候），所以夹在 0 以上
+  const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
+  last = now;
+  if (S.playing && !scrubbing) {
+    const limit = Math.min(N, loadedFrames()) - 1;
+    const tf = Math.max(0, Math.min(S.tf + dt * M.fps * S.speed, limit));
+    const t = Math.floor(tf);
+    for (let ahead = 1; ahead <= 3; ahead++) want(t + ahead);
+    if (tf !== S.tf) dirty = true;
+    S.tf = tf;
+    if (S.tf >= N - 1) { S.playing = false; syncUI(); }
+  }
+  if (dirty) {
+    dirty = false;
+    draw();
+    syncFrame();
+  }
+}
+syncUI();
+requestAnimationFrame(loop);
+
+// 调试用：手动画一帧、看状态
+window.R4D_DEBUG = { S, M, cache, map, draw: () => { draw(); syncFrame(); }, loadedFrames, gl };
+})();
+</script>
+</body>
+</html>
